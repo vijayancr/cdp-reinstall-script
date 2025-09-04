@@ -1,0 +1,75 @@
+#!/bin/bash
+set -e
+
+echo "🚀 CDP Agent Reinstall Script (Ubuntu 16.04 → 24.04 Compatible)"
+
+# Step 1: Confirm removal
+read -p "⚠️  This will completely remove the old CDP agent. Press [Enter] to continue or [Ctrl+C] to cancel..."
+
+echo "🛑 Stopping cdp-agent service (if exists)..."
+systemctl stop cdp-agent 2>/dev/null || true
+systemctl disable cdp-agent 2>/dev/null || true
+
+echo "🧹 Removing old CDP agent package..."
+apt-get remove --purge -y r1soft-cdp-enterprise-agent || true
+apt-get autoremove -y
+apt-get clean
+
+echo "🧹 Cleaning leftover directories..."
+rm -rf /etc/cdp-agent /opt/cdp-agent /var/log/cdp-agent
+
+# Step 2: Verify old agent removal
+echo "🔎 Verifying old CDP Agent removal..."
+PKG=$(dpkg -l | grep -c r1soft-cdp-enterprise-agent || true)
+SERVICE=$(systemctl list-unit-files | grep -c cdp-agent || true)
+PROCESS=$(ps -ef | grep -v grep | grep -c cdp-agent || true)
+PORT=$(ss -lntp | grep -c 1167 || true)
+DIRS=$(ls -d /etc/cdp-agent /opt/cdp-agent /var/log/cdp-agent 2>/dev/null | wc -l)
+
+if [ "$PKG" -eq 0 ] && [ "$SERVICE" -eq 0 ] && [ "$PROCESS" -eq 0 ] && [ "$PORT" -eq 0 ] && [ "$DIRS" -eq 0 ]; then
+    echo "✅ Old CDP Agent completely removed."
+else
+    echo "❌ Old CDP Agent still detected!"
+    echo "   - Packages: $PKG"
+    echo "   - Services: $SERVICE"
+    echo "   - Processes: $PROCESS"
+    echo "   - Ports: $PORT"
+    echo "   - Leftover dirs: $DIRS"
+    echo "⚠️ Please clean manually before proceeding."
+    exit 1
+fi
+
+# Step 3: Confirm installation
+read -p "📦 Now going to install the new CDP agent. Press [Enter] to continue or [Ctrl+C] to cancel..."
+
+# Step 4: Setup repo key (all Ubuntu versions)
+echo "🔑 Adding R1Soft repo key..."
+wget -qO - http://repo.r1soft.com/r1soft.asc | gpg --dearmor | sudo tee /usr/share/keyrings/r1soft.gpg > /dev/null
+
+echo "📂 Adding R1Soft repo..."
+echo "deb [signed-by=/usr/share/keyrings/r1soft.gpg] http://repo.r1soft.com/apt stable main" | sudo tee /etc/apt/sources.list.d/r1soft.list
+
+# Step 5: Install new agent
+echo "⬇️ Updating package list..."
+apt-get update -y
+
+echo "📥 Installing new CDP Agent..."
+apt-get install -y r1soft-cdp-enterprise-agent
+
+# Step 6: Enable and start service
+echo "▶️ Enabling and starting cdp-agent service..."
+systemctl enable cdp-agent
+systemctl start cdp-agent
+
+# Step 7: Verify installation
+echo "🔎 Verifying installation..."
+if dpkg -l | grep -q r1soft-cdp-enterprise-agent; then
+    echo "✅ Package installed successfully!"
+else
+    echo "❌ Package installation failed!"
+fi
+
+systemctl status cdp-agent --no-pager || echo "❌ cdp-agent service not found!"
+ss -lntp | grep 1167 || echo "⚠️ Port 1167 not listening yet"
+
+echo "🎉 CDP Agent reinstall process completed!"
